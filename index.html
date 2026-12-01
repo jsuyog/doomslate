@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>DoomSlate</title>
+<meta name="description" content="A quiet place for notes. Autosaves in your browser." />
+<meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#16181b" media="(prefers-color-scheme: dark)" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='5' width='20' height='22' rx='3' fill='%233D5A4C'/%3E%3Cpath d='M11 12h10M11 16h10M11 20h6' stroke='%23FAF7F2' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
+<style>
+  /* ---------- Design tokens ---------- */
+  :root {
+    --bg:        #f3eee6;
+    --surface:   #faf7f2;
+    --sidebar:   #efe8dd;
+    --ink:       #312e2a;
+    --muted:     #8a8178;
+    --faint:     #b4a99b;
+    --rule:      #e4dccf;
+    --line:      #ddd3c3;
+    --primary:   #3d5a4c;
+    --primary-ink:#faf7f2;
+    --accent:    #994c44;
+    --active:    #e7ddcd;
+    --active-bd: #d8cab4;
+    --danger:    #a4413a;
+    --shadow:    0 1px 2px rgba(49,46,42,.06), 0 2px 10px rgba(49,46,42,.05);
+    --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
+  }
+  html[data-theme="dark"] {
+    --bg:        #16181b;
+    --surface:   #1d2024;
+    --sidebar:   #121417;
+    --ink:       #e8e3da;
+    --muted:     #9299a0;
+    --faint:     #646b72;
+    --rule:      #2a2f35;
+    --line:      #2a2f35;
+    --primary:   #8bbfa6;
+    --primary-ink:#14171a;
+    --accent:    #d08a7f;
+    --active:    #23272c;
+    --active-bd: #343a41;
+    --danger:    #d98078;
+    --shadow:    0 1px 2px rgba(0,0,0,.3), 0 2px 12px rgba(0,0,0,.25);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--ui);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+  button { font-family: inherit; color: inherit; cursor: pointer; }
+  ::selection { background: color-mix(in srgb, var(--primary) 26%, transparent); }
+
+  /* ---------- Layout ---------- */
+  .app {
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    height: 100dvh;
+  }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px;
+    padding: 18px 18px 12px;
+  }
+  .brand svg { width: 26px; height: 26px; flex: none; color: var(--primary); }
+  .brand h1 {
+    margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.01em;
+  }
+  .brand .doom { color: var(--accent); }
+  .brand .pill {
+    margin-left: auto; font-size: 10.5px; font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+
+  .toolbar { padding: 4px 14px 10px; }
+  .btn-new {
+    width: 100%; border: 0; border-radius: 9px;
+    background: var(--primary); color: var(--primary-ink);
+    font-size: 13.5px; font-weight: 600; padding: 9px 12px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    transition: filter .12s ease, transform .04s ease;
+  }
+  .btn-new:hover { filter: brightness(1.05); }
+  .btn-new:active { transform: translateY(1px); }
+  .btn-new svg { width: 15px; height: 15px; }
+
+  .search { padding: 0 14px 10px; }
+  .search input {
+    width: 100%; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 13px; padding: 8px 11px 8px 32px;
+    outline: none; transition: border-color .12s ease, box-shadow .12s ease;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238a8178' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M21 21l-4.3-4.3'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: 10px center;
+  }
+  .search input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent); }
+
+  .list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 10px 10px; }
+  .list-head {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--faint); padding: 6px 8px 8px;
+  }
+  .note {
+    position: relative; border-radius: 10px; padding: 11px 12px; margin-bottom: 2px;
+    border: 1px solid transparent; cursor: pointer;
+    transition: background .1s ease, border-color .1s ease;
+  }
+  .note:hover { background: color-mix(in srgb, var(--active) 55%, transparent); }
+  .note.active { background: var(--active); border-color: var(--active-bd); box-shadow: var(--shadow); }
+  .note .t {
+    font-size: 14px; font-weight: 600; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 20px;
+  }
+  .note .t.untitled { color: var(--muted); font-weight: 550; font-style: italic; }
+  .note .p {
+    font-size: 12.5px; color: var(--muted); margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .note .d { font-size: 11.5px; color: var(--faint); margin-top: 6px; }
+  .note .del {
+    position: absolute; top: 9px; right: 9px; width: 24px; height: 24px;
+    border: 0; background: transparent; color: var(--faint); border-radius: 6px;
+    display: none; align-items: center; justify-content: center; padding: 0;
+  }
+  .note:hover .del, .note.active .del { display: inline-flex; }
+  .note .del:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+  .note .del svg { width: 14px; height: 14px; }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--line); padding: 10px 16px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .icon-btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+    width: 30px; height: 30px; border-radius: 8px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: color .12s ease, border-color .12s ease;
+  }
+  .icon-btn:hover { color: var(--ink); border-color: var(--active-bd); }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  /* ---------- Editor ---------- */
+  .editor { background: var(--surface); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .editor-top { display: none; } /* mobile back bar */
+  .sheet {
+    position: relative; flex: 1; min-height: 0;
+    width: 100%; max-width: 70ch; margin: 0 auto;
+    display: flex; flex-direction: column;
+    padding: 40px 32px 8px;
+  }
+  .sheet::before { /* notebook margin rule */
+    content: ""; position: absolute; top: 40px; bottom: 8px; left: 14px;
+    width: 1px; background: var(--rule);
+  }
+  @media (max-width: 860px){ .sheet::before{ display:none; } }
+  .title {
+    border: 0; background: transparent; outline: none; width: 100%;
+    font-family: var(--serif); font-size: 31px; font-weight: 500; letter-spacing: -.01em;
+    color: var(--ink); line-height: 1.2;
+  }
+  .title::placeholder { color: var(--faint); }
+  .body {
+    border: 0; background: transparent; outline: none; resize: none;
+    flex: 1; min-height: 0; width: 100%; margin-top: 18px; padding-bottom: 20px;
+    font-family: var(--serif); font-size: 18px; line-height: 1.7; color: var(--ink);
+    overflow-y: auto;
+  }
+  .body::placeholder { color: var(--faint); }
+
+  .editor-foot {
+    border-top: 1px solid var(--line);
+    display: flex; align-items: center; gap: 14px;
+    padding: 10px 24px; font-size: 12px; color: var(--muted);
+    max-width: 70ch; margin: 0 auto; width: 100%;
+  }
+  .editor-foot .meta { display: flex; align-items: center; gap: 10px; }
+  .editor-foot .sep { color: var(--faint); }
+  .editor-foot .saved { color: var(--primary); opacity: 0; transition: opacity .3s ease; }
+  .editor-foot .saved.show { opacity: 1; }
+  .editor-foot .actions { margin-left: auto; display: flex; gap: 4px; }
+  .act {
+    border: 0; background: transparent; color: var(--muted); border-radius: 7px;
+    width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+    transition: color .12s ease, background .12s ease;
+  }
+  .act:hover { color: var(--ink); background: color-mix(in srgb, var(--active) 60%, transparent); }
+  .act.danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+  .act svg { width: 16px; height: 16px; }
+
+  /* ---------- Empty state ---------- */
+  .empty {
+    flex: 1; display: none; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; color: var(--muted); padding: 32px; gap: 6px;
+  }
+  .empty svg { width: 46px; height: 46px; color: var(--faint); margin-bottom: 8px; }
+  .empty h2 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: 23px; color: var(--ink); }
+  .empty p { margin: 0; font-size: 14px; max-width: 34ch; line-height: 1.5; }
+  .empty button {
+    margin-top: 14px; border: 0; border-radius: 9px; background: var(--primary); color: var(--primary-ink);
+    font-size: 13.5px; font-weight: 600; padding: 9px 16px;
+  }
+  .app[data-empty="true"] .sheet,
+  .app[data-empty="true"] .editor-foot { display: none; }
+  .app[data-empty="true"] .empty { display: flex; }
+
+  /* ---------- Toast ---------- */
+  .toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px);
+    background: var(--ink); color: var(--bg);
+    border-radius: 10px; padding: 10px 12px 10px 16px; font-size: 13px;
+    display: flex; align-items: center; gap: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.22);
+    opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  .toast button {
+    border: 0; background: transparent; color: var(--bg); font-weight: 700; font-size: 13px;
+    text-decoration: underline; text-underline-offset: 2px; padding: 2px 4px;
+  }
+
+  /* ---------- Mobile ---------- */
+  .hamburger { display: none; }
+  @media (max-width: 720px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar {
+      position: fixed; inset: 0 auto 0 0; width: min(86vw, 330px); z-index: 30;
+      transform: translateX(-100%); transition: transform .22s ease; border-right: 1px solid var(--line);
+    }
+    .app[data-nav="open"] .sidebar { transform: translateX(0); box-shadow: 12px 0 40px rgba(0,0,0,.18); }
+    .scrim {
+      position: fixed; inset: 0; background: rgba(0,0,0,.28); z-index: 20; opacity: 0; pointer-events: none;
+      transition: opacity .2s ease;
+    }
+    .app[data-nav="open"] .scrim { opacity: 1; pointer-events: auto; }
+    .editor-top {
+      display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .editor-top .title-mini { font-size: 14px; font-weight: 600; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hamburger {
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+      width: 34px; height: 34px; border-radius: 8px; padding: 0; flex: none;
+    }
+    .hamburger svg { width: 18px; height: 18px; }
+    .sheet { padding: 26px 20px 8px; }
+    .title { font-size: 26px; }
+    .body { font-size: 17px; }
+    .editor-foot { padding: 10px 16px; }
+  }
+  @media (min-width: 721px) { .scrim { display: none; } }
+</style>
+</head>
+<body>
+  <div class="app" id="app" data-nav="closed" data-empty="false">
+    <div class="scrim" id="scrim"></div>
+
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="5" y="4" width="22" height="24" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M10 11h12M10 15.5h12M10 20h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <h1>Doom<span class="doom">Slate</span></h1>
+        <span class="pill"><span class="dot"></span>Local</span>
+      </div>
+
+      <div class="toolbar">
+        <button class="btn-new" id="newBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          New note
+        </button>
+      </div>
+
+      <div class="search">
+        <input id="search" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" />
+      </div>
+
+      <div class="list" id="list" role="listbox" aria-label="Notes"></div>
+
+      <div class="sidebar-foot">
+        <span id="count">0 notes</span>
+        <button class="icon-btn" id="themeBtn" title="Toggle theme" aria-label="Toggle light / dark theme">
+          <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Editor -->
+    <main class="editor">
+      <div class="editor-top">
+        <button class="hamburger" id="menuBtn" aria-label="Show notes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <span class="title-mini" id="titleMini">DoomSlate</span>
+      </div>
+
+      <div class="sheet" id="sheet">
+        <input class="title" id="title" placeholder="Untitled" aria-label="Note title" autocomplete="off" />
+        <textarea class="body" id="body" placeholder="Start writing…" aria-label="Note body" spellcheck="true"></textarea>
+      </div>
+
+      <div class="editor-foot">
+        <div class="meta">
+          <span id="words">0 words</span>
+          <span class="sep">·</span>
+          <span id="chars">0 characters</span>
+          <span class="saved" id="savedTag">Saved</span>
+        </div>
+        <div class="actions">
+          <button class="act" id="copyBtn" title="Copy note" aria-label="Copy note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          </button>
+          <button class="act" id="downloadBtn" title="Download .txt" aria-label="Download note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          </button>
+          <button class="act danger" id="deleteBtn" title="Delete note" aria-label="Delete note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="empty">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="5" y="4" width="22" height="24" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M10 11h12M10 15.5h12M10 20h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <h2>A quiet place for notes</h2>
+        <p>Everything you write is saved in this browser. No account, nothing leaves your device.</p>
+        <button id="emptyNewBtn">Create your first note</button>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastMsg">Note deleted</span>
+    <button id="undoBtn">Undo</button>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "doomslate.v1";
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- State ----------
+  let state = load();
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (data && Array.isArray(data.notes)) {
+          return { notes: data.notes, activeId: data.activeId ?? null, theme: data.theme || preferredTheme() };
+        }
+      }
+    } catch (_) { /* fall through to fresh state */ }
+    return { notes: [], activeId: null, theme: preferredTheme() };
+  }
+
+  function preferredTheme() {
+    return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  }
+
+  let saveTimer = null;
+  function persist(immediate) {
+    const write = () => {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+      catch (_) { /* storage full or blocked — app still works in-memory */ }
+      flashSaved();
+    };
+    clearTimeout(saveTimer);
+    if (immediate) write();
+    else saveTimer = setTimeout(write, 350);
+  }
+
+  // ---------- Helpers ----------
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  function activeNote() { return state.notes.find((n) => n.id === state.activeId) || null; }
+
+  function sorted() { return [...state.notes].sort((a, b) => b.updatedAt - a.updatedAt); }
+
+  function firstLine(body) {
+    const line = (body || "").split("\n").map((l) => l.trim()).find((l) => l.length);
+    return line || "";
+  }
+
+  function countWords(text) {
+    const m = (text || "").trim().match(/\S+/g);
+    return m ? m.length : 0;
+  }
+
+  function relTime(ts) {
+    const diff = Date.now() - ts, s = Math.round(diff / 1000);
+    if (s < 45) return "just now";
+    const m = Math.round(s / 60);
+    if (m < 60) return m + (m === 1 ? " min ago" : " mins ago");
+    const h = Math.round(m / 60);
+    if (h < 24) return h + (h === 1 ? " hour ago" : " hours ago");
+    const d = Math.round(h / 24);
+    if (d < 7) return d + (d === 1 ? " day ago" : " days ago");
+    const date = new Date(ts);
+    const now = new Date();
+    const opts = date.getFullYear() === now.getFullYear()
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" };
+    return date.toLocaleDateString(undefined, opts);
+  }
+
+  function escapeHtml(s) {
+    return (s || "").replace(/[&<>"']/g, (c) => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+    ));
+  }
+
+  // ---------- Render ----------
+  const els = {
+    app: $("app"), list: $("list"), count: $("count"),
+    title: $("title"), body: $("body"), titleMini: $("titleMini"),
+    words: $("words"), chars: $("chars"), search: $("search"),
+  };
+
+  function render() {
+    renderList();
+    renderEditor();
+    els.app.dataset.empty = state.notes.length === 0 ? "true" : "false";
+  }
+
+  function renderList() {
+    const q = els.search.value.trim().toLowerCase();
+    let notes = sorted();
+    if (q) {
+      notes = notes.filter((n) =>
+        (n.title || "").toLowerCase().includes(q) || (n.body || "").toLowerCase().includes(q));
+    }
+
+    const total = state.notes.length;
+    els.count.textContent = total + (total === 1 ? " note" : " notes");
+
+    const head = `<div class="list-head">${q ? notes.length + " found" : (total ? total + " notes" : "No notes yet")}</div>`;
+
+    if (!notes.length) {
+      els.list.innerHTML = head +
+        `<div style="padding:10px 10px;color:var(--faint);font-size:13px">${q ? "Nothing matches." : "Press “New note” to begin."}</div>`;
+      return;
+    }
+
+    els.list.innerHTML = head + notes.map((n) => {
+      const title = (n.title || "").trim();
+      const preview = firstLine(n.body) || (title ? "" : "Empty note");
+      const active = n.id === state.activeId ? " active" : "";
+      return `<div class="note${active}" role="option" aria-selected="${n.id === state.activeId}" data-id="${n.id}" tabindex="0">
+        <div class="t ${title ? "" : "untitled"}">${title ? escapeHtml(title) : "Untitled"}</div>
+        ${preview ? `<div class="p">${escapeHtml(preview)}</div>` : ""}
+        <div class="d">${relTime(n.updatedAt)}</div>
+        <button class="del" data-del="${n.id}" title="Delete" aria-label="Delete note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg>
+        </button>
+      </div>`;
+    }).join("");
+  }
+
+  function renderEditor() {
+    const n = activeNote();
+    if (!n) { els.title.value = ""; els.body.value = ""; updateCounts(); return; }
+    if (document.activeElement !== els.title) els.title.value = n.title || "";
+    if (document.activeElement !== els.body) els.body.value = n.body || "";
+    els.titleMini.textContent = (n.title || "").trim() || "Untitled";
+    updateCounts();
+  }
+
+  function updateCounts() {
+    const n = activeNote();
+    const t = n ? ((n.title ? n.title + " " : "") + (n.body || "")) : "";
+    const chars = n ? (n.body || "").length : 0;
+    const w = countWords(t);
+    els.words.textContent = w + (w === 1 ? " word" : " words");
+    els.chars.textContent = chars + (chars === 1 ? " character" : " characters");
+  }
+
+  // ---------- Actions ----------
+  function newNote() {
+    const n = { id: uid(), title: "", body: "", createdAt: Date.now(), updatedAt: Date.now() };
+    state.notes.push(n);
+    state.activeId = n.id;
+    persist(true);
+    render();
+    closeNav();
+    els.title.focus();
+  }
+
+  function selectNote(id) {
+    state.activeId = id;
+    persist(true);
+    render();
+    closeNav();
+  }
+
+  let pendingDelete = null; // { note, index, timer }
+  function deleteNote(id) {
+    const index = state.notes.findIndex((n) => n.id === id);
+    if (index === -1) return;
+    const [note] = state.notes.splice(index, 1);
+    if (state.activeId === id) {
+      const next = sorted()[0];
+      state.activeId = next ? next.id : null;
+    }
+    persist(true);
+    render();
+    showUndo(note, index);
+  }
+
+  function showUndo(note, index) {
+    if (pendingDelete) clearTimeout(pendingDelete.timer);
+    const timer = setTimeout(() => { pendingDelete = null; hideToast(); }, 5000);
+    pendingDelete = { note, index, timer };
+    $("toastMsg").textContent = `“${(note.title || firstLine(note.body) || "Untitled").slice(0, 28)}” deleted`;
+    $("toast").classList.add("show");
+  }
+
+  function undoDelete() {
+    if (!pendingDelete) return;
+    clearTimeout(pendingDelete.timer);
+    const { note, index } = pendingDelete;
+    state.notes.splice(Math.min(index, state.notes.length), 0, note);
+    state.activeId = note.id;
+    pendingDelete = null;
+    persist(true);
+    render();
+    hideToast();
+  }
+
+  function hideToast() { $("toast").classList.remove("show"); }
+
+  function editField(field, value) {
+    const n = activeNote();
+    if (!n) return;
+    n[field] = value;
+    n.updatedAt = Date.now();
+    if (field === "title") els.titleMini.textContent = value.trim() || "Untitled";
+    updateCounts();
+    persist();          // debounced
+    renderListDebounced();
+  }
+
+  let listTimer = null;
+  function renderListDebounced() {
+    clearTimeout(listTimer);
+    listTimer = setTimeout(renderList, 250);
+  }
+
+  function copyNote() {
+    const n = activeNote();
+    if (!n) return;
+    const text = (n.title ? n.title + "\n\n" : "") + (n.body || "");
+    navigator.clipboard?.writeText(text).then(() => toastBrief("Copied"), () => toastBrief("Copy failed"));
+  }
+
+  function downloadNote() {
+    const n = activeNote();
+    if (!n) return;
+    const name = ((n.title || firstLine(n.body) || "note").trim().replace(/[^\w\- ]+/g, "").slice(0, 40) || "note");
+    const text = (n.title ? n.title + "\n\n" : "") + (n.body || "");
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name + ".txt";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  let briefTimer = null;
+  function toastBrief(msg) {
+    $("toastMsg").textContent = msg;
+    $("undoBtn").style.display = "none";
+    $("toast").classList.add("show");
+    clearTimeout(briefTimer);
+    briefTimer = setTimeout(() => { hideToast(); $("undoBtn").style.display = ""; }, 1600);
+  }
+
+  let savedTimer = null;
+  function flashSaved() {
+    const tag = $("savedTag");
+    tag.classList.add("show");
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => tag.classList.remove("show"), 900);
+  }
+
+  // ---------- Theme ----------
+  const ICON_MOON = '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
+  const ICON_SUN  = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+  function applyTheme() {
+    document.documentElement.dataset.theme = state.theme;
+    $("themeIcon").innerHTML = state.theme === "dark" ? ICON_SUN : ICON_MOON;
+  }
+  function toggleTheme() {
+    state.theme = state.theme === "dark" ? "light" : "dark";
+    applyTheme();
+    persist(true);
+  }
+
+  // ---------- Mobile nav ----------
+  function openNav() { els.app.dataset.nav = "open"; }
+  function closeNav() { els.app.dataset.nav = "closed"; }
+
+  // ---------- Events ----------
+  $("newBtn").addEventListener("click", newNote);
+  $("emptyNewBtn").addEventListener("click", newNote);
+  $("themeBtn").addEventListener("click", toggleTheme);
+  $("menuBtn").addEventListener("click", openNav);
+  $("scrim").addEventListener("click", closeNav);
+  $("copyBtn").addEventListener("click", copyNote);
+  $("downloadBtn").addEventListener("click", downloadNote);
+  $("deleteBtn").addEventListener("click", () => { if (state.activeId) deleteNote(state.activeId); });
+  $("undoBtn").addEventListener("click", undoDelete);
+
+  els.search.addEventListener("input", renderList);
+  els.title.addEventListener("input", (e) => editField("title", e.target.value));
+  els.body.addEventListener("input", (e) => editField("body", e.target.value));
+
+  els.list.addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) { e.stopPropagation(); deleteNote(del.getAttribute("data-del")); return; }
+    const item = e.target.closest(".note");
+    if (item) selectNote(item.getAttribute("data-id"));
+  });
+  els.list.addEventListener("keydown", (e) => {
+    const item = e.target.closest(".note");
+    if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectNote(item.getAttribute("data-id")); }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "n") { e.preventDefault(); newNote(); }
+    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); persist(true); }
+    if (e.key === "Escape") closeNav();
+  });
+
+  // Save on tab-away / close so nothing in the debounce window is lost.
+  window.addEventListener("beforeunload", () => persist(true));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) persist(true); });
+
+  // Cross-tab sync: if another tab writes, reload state here.
+  window.addEventListener("storage", (e) => {
+    if (e.key === STORAGE_KEY && e.newValue) {
+      try {
+        const data = JSON.parse(e.newValue);
+        if (data && Array.isArray(data.notes)) { state = { ...state, notes: data.notes }; render(); }
+      } catch (_) {}
+    }
+  });
+
+  // ---------- Boot ----------
+  if (state.notes.length && !activeNote()) state.activeId = sorted()[0].id;
+  applyTheme();
+  render();
+})();
+</script>
+</body>
+</html>
