@@ -1,0 +1,18 @@
+{
+  "name": "doomslate",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A quiet place for notes — collaborative via a shared link, CRDT-synced.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "y-indexeddb": "^9.0.12",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
