@@ -80,8 +80,15 @@
   @media(max-width:860px){.sheet::before{display:none}}
   .title{border:0;background:transparent;outline:none;width:100%;font-family:var(--serif);font-size:31px;font-weight:500;letter-spacing:-.01em;color:var(--ink);line-height:1.2}
   .title::placeholder{color:var(--faint)}
-  .body{border:0;background:transparent;outline:none;resize:none;flex:1;min-height:0;width:100%;margin-top:18px;padding-bottom:20px;font-family:var(--serif);font-size:18px;line-height:1.7;color:var(--ink);overflow-y:auto}
+  .body-wrap{position:relative;flex:1;min-height:0;margin-top:18px}
+  .body{position:absolute;inset:0;border:0;background:transparent;outline:none;resize:none;width:100%;height:100%;padding-bottom:20px;font-family:var(--serif);font-size:18px;line-height:1.7;color:var(--ink);overflow-y:auto}
   .body::placeholder{color:var(--faint)}
+  /* live remote cursors overlay */
+  .cursors{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .rc{position:absolute;width:2px;margin-left:-1px;border-radius:1px;pointer-events:none;transition:top .09s linear,left .09s linear}
+  .rc .flag{position:absolute;left:0;top:-14px;font-size:10px;line-height:1;font-weight:700;color:#fff;padding:2px 5px;border-radius:5px 5px 5px 0;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.25);opacity:1;transition:opacity .4s}
+  .rc.below .flag{top:auto;bottom:-14px;border-radius:0 5px 5px 5px}
+  .rc.idle .flag{opacity:0}
   .editor-foot{border-top:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:10px 24px;font-size:12px;color:var(--muted);max-width:70ch;margin:0 auto;width:100%}
   .editor-foot .meta{display:flex;align-items:center;gap:10px} .editor-foot .sep{color:var(--faint)}
   .editor-foot .actions{margin-left:auto;display:flex;gap:4px}
@@ -145,7 +152,10 @@
 
       <div class="sheet" id="sheet">
         <input class="title" id="title" placeholder="Untitled" aria-label="Sheet title" autocomplete="off" />
-        <textarea class="body" id="body" placeholder="Start writing…" aria-label="Sheet body" spellcheck="true"></textarea>
+        <div class="body-wrap" id="bodyWrap">
+          <textarea class="body" id="body" placeholder="Start writing…" aria-label="Sheet body" spellcheck="true"></textarea>
+          <div class="cursors" id="cursors" aria-hidden="true"></div>
+        </div>
       </div>
 
       <div class="editor-foot">

@@ -59,6 +59,8 @@ function teardown() {
   try { cur.idb.destroy(); } catch {}
   try { cur.ydoc.destroy(); } catch {}
   cur = null;
+  cursorMeta.clear();
+  const cb = $('cursors'); if (cb) cb.innerHTML = '';
 }
 
 function openSheet(id) {
@@ -77,13 +79,13 @@ function openSheet(id) {
   bindText(ytitle, $('title'), 'Title');
   bindText(ybody, $('body'), 'Body');
 
-  const onLocalChange = () => { touchSheet(id, ytitle.toString().trim()); updateCounts(); };
+  const onLocalChange = () => { touchSheet(id, ytitle.toString().trim()); updateCounts(); scheduleCursors(); };
   ytitle.observe(onLocalChange);
   ybody.observe(onLocalChange);
 
   provider.on('status', (e) => setStatus(e.status === 'connected' ? (provider.synced ? 'live' : 'connecting') : 'offline'));
   provider.on('sync', (synced) => setStatus(synced ? 'live' : (provider.wsconnected ? 'connecting' : 'offline')));
-  provider.awareness.on('change', renderPresence);
+  provider.awareness.on('change', () => { renderPresence(); scheduleCursors(); });
 
   idb.whenSynced.then(() => { // local copy loaded
     syncEl($('title'), ytitle.toString()); syncEl($('body'), ybody.toString()); updateCounts();
@@ -172,6 +174,88 @@ function updateCounts() {
   const w = countWords((title ? title + ' ' : '') + body);
   $('words').textContent = w + (w === 1 ? ' word' : ' words');
   $('chars').textContent = body.length + (body.length === 1 ? ' character' : ' characters');
+}
+
+// ---------- live cursors ----------
+// A hidden "mirror" div reproduces the textarea's typography/box so we can measure the pixel position of any
+// character index (the standard textarea-caret-position technique). Each person's caret is carried in awareness
+// as a Yjs RELATIVE position, so it stays anchored to the right spot even as the text changes under it.
+const cursorMeta = new Map(); // clientId -> { index, t } (t = last time it moved, for idle fade)
+let mirror = null, mirrorSpan = null, mLineH = 20;
+const MIRROR_PROPS = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textAlign', 'textIndent', 'textTransform', 'tabSize', 'direction'];
+
+function syncMirror(ta) {
+  if (!mirror) {
+    mirror = document.createElement('div');
+    mirror.setAttribute('aria-hidden', 'true');
+    Object.assign(mirror.style, { position: 'absolute', top: '0', left: '-9999px', visibility: 'hidden', whiteSpace: 'pre-wrap', wordWrap: 'break-word', overflowWrap: 'break-word', overflow: 'hidden' });
+    mirrorSpan = document.createElement('span');
+    document.body.appendChild(mirror);
+  }
+  const cs = getComputedStyle(ta);
+  for (const p of MIRROR_PROPS) mirror.style[p] = cs[p];
+  mirror.style.boxSizing = 'border-box';
+  mirror.style.borderWidth = '0';
+  mirror.style.width = ta.clientWidth + 'px'; // clientWidth excludes the scrollbar, so wrapping matches
+  mirror.style.height = 'auto';
+  mLineH = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.4);
+}
+function caretCoords(ta, index) {
+  const val = ta.value;
+  mirror.textContent = val.slice(0, index);
+  mirrorSpan.textContent = val.slice(index) || '.';
+  mirror.appendChild(mirrorSpan);
+  const top = mirrorSpan.offsetTop, left = mirrorSpan.offsetLeft;
+  return { top, left, height: mLineH };
+}
+
+function setLocalCursor() {
+  if (!cur) return;
+  const ta = $('body');
+  if (document.activeElement !== ta) return;
+  const head = ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd;
+  try {
+    const rel = Y.createRelativePositionFromTypeIndex(cur.ybody, Math.min(head, cur.ybody.length));
+    cur.provider.awareness.setLocalStateField('cursor', Y.relativePositionToJSON(rel));
+  } catch {}
+}
+function clearLocalCursor() { if (cur) { try { cur.provider.awareness.setLocalStateField('cursor', null); } catch {} } }
+
+let rafPending = false, idleTimer = null;
+function scheduleCursors() { if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; renderCursors(); }); }
+function renderCursors() {
+  const box = $('cursors'); if (!box) return;
+  if (!cur) { box.innerHTML = ''; return; }
+  const ta = $('body');
+  const states = cur.provider.awareness.getStates();
+  const selfId = cur.provider.awareness.clientID;
+  syncMirror(ta);
+  const now = Date.now();
+  const seen = new Set();
+  let html = '', anyActive = false;
+  states.forEach((state, clientId) => {
+    if (clientId === selfId || !state || !state.cursor || !state.user) return;
+    let abs = null;
+    try { abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(state.cursor), cur.ydoc); } catch {}
+    if (!abs) return;
+    const idx = Math.max(0, Math.min(abs.index, ta.value.length));
+    const c = caretCoords(ta, idx);
+    const top = c.top - ta.scrollTop, left = c.left - ta.scrollLeft;
+    if (top < -c.height || top > ta.clientHeight + c.height) return; // off-screen
+    seen.add(clientId);
+    const prev = cursorMeta.get(clientId);
+    const t = (prev && prev.index === idx) ? prev.t : now;
+    cursorMeta.set(clientId, { index: idx, t });
+    const idle = now - t > 2500; if (!idle) anyActive = true;
+    const below = top < 15;
+    const color = state.user.color || '#888';
+    const name = escapeHtml(String(state.user.name || 'Someone').slice(0, 24));
+    html += `<div class="rc${idle ? ' idle' : ''}${below ? ' below' : ''}" style="top:${top}px;left:${left}px;height:${c.height}px;background:${escapeHtml(color)}"><span class="flag" style="background:${escapeHtml(color)}">${name}</span></div>`;
+  });
+  box.innerHTML = html;
+  for (const id of Array.from(cursorMeta.keys())) if (!seen.has(id)) cursorMeta.delete(id);
+  clearTimeout(idleTimer);
+  if (anyActive) idleTimer = setTimeout(renderCursors, 2700); // let flags fade after movement stops
 }
 
 // ---------- sidebar list ----------
@@ -276,6 +360,14 @@ function init() {
   $('deleteBtn').addEventListener('click', () => { if (cur) removeSheet(cur.id); });
   $('undoBtn').addEventListener('click', undoRemove);
   $('search').addEventListener('input', renderList);
+
+  // live cursors: broadcast my caret, re-render others' on scroll/resize
+  const bodyEl = $('body');
+  document.addEventListener('selectionchange', () => { if (document.activeElement === bodyEl) setLocalCursor(); });
+  bodyEl.addEventListener('focus', setLocalCursor);
+  bodyEl.addEventListener('blur', clearLocalCursor);
+  bodyEl.addEventListener('scroll', scheduleCursors);
+  window.addEventListener('resize', scheduleCursors);
 
   $('list').addEventListener('click', (e) => {
     const del = e.target.closest('[data-del]');
