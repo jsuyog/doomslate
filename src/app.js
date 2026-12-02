@@ -15,6 +15,20 @@ const uid = () => (Date.now().toString(36) + Math.random().toString(36).slice(2,
 const escapeHtml = (s) => (s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = ['#3d5a4c', '#994c44', '#2f6f83', '#7a5aa6', '#a8642a', '#4b7a3a', '#a03d6a', '#43618e'];
 
+// ---------- ephemeral attachments (RAM-only, auto-expire) ----------
+const FILE_TTL_DEFAULT = 5 * 60 * 1000;      // files vanish for everyone 5 min after upload
+const MAX_FILE_BYTES = 800 * 1024;           // per file; kept well under the relay's 1 MiB/message cap
+const MAX_FILES_TOTAL = 900 * 1024;          // combined live size, so a late joiner's full sync fits one message
+const OK_EXT = { txt: 'text/plain', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+const fileTtl = () => { const v = Number(typeof window !== 'undefined' && window.DOOMSLATE_FILE_TTL_MS); return Number.isFinite(v) && v > 0 ? v : FILE_TTL_DEFAULT; };
+const extOf = (name) => { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? m[1].toLowerCase() : ''; };
+const sanitizeName = (name) => ((name || 'file').replace(/[\\/\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'file');
+const fmtSize = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const fmtClock = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const FILE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+const DL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>';
+const X_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
 function relTime(ts) {
   const s = Math.round((Date.now() - ts) / 1000);
   if (s < 45) return 'just now';
@@ -57,10 +71,14 @@ function teardown() {
   try { cur.provider.awareness.setLocalState(null); } catch {}
   try { cur.provider.destroy(); } catch {}
   try { cur.idb.destroy(); } catch {}
+  try { cur.filesProvider.awareness.setLocalState(null); } catch {}
+  try { cur.filesProvider.destroy(); } catch {}      // leaving the room; relay forgets it when empty
+  try { cur.filesDoc.destroy(); } catch {}            // files were never on disk — only RAM + relay
   try { cur.ydoc.destroy(); } catch {}
   cur = null;
   cursorMeta.clear();
   const cb = $('cursors'); if (cb) cb.innerHTML = '';
+  const tray = $('attachTray'); if (tray) { tray.innerHTML = ''; tray.dataset.has = 'false'; }
 }
 
 function openSheet(id) {
@@ -74,7 +92,20 @@ function openSheet(id) {
   const provider = new WebsocketProvider(RELAY, id, ydoc, { connect: true });
   provider.awareness.setLocalState({ user: ME });
 
-  cur = { id, ydoc, idb, provider, ytitle, ybody, applyingTitle: false, applyingBody: false };
+  // Attachments ride on a SEPARATE doc with no IndexedDB persistence — so shared files live only in RAM and
+  // on the relay (which forgets the room when empty), never on anyone's disk. Expiry purges them after 5 min.
+  // It connects AFTER the main doc syncs so the live-cursor channel owns the socket during the busy open moment.
+  const filesDoc = new Y.Doc();
+  const filesProvider = new WebsocketProvider(RELAY, id + '::files', filesDoc, { connect: false });
+  filesProvider.awareness.setLocalState(null); // no presence needed on the files channel
+  const yfiles = filesDoc.getMap('files');
+
+  cur = { id, ydoc, idb, provider, ytitle, ybody, filesDoc, filesProvider, yfiles, filesConnected: false, applyingTitle: false, applyingBody: false };
+
+  yfiles.observe(renderAttachments);
+  const connectFiles = () => { if (!cur || cur.filesConnected) return; cur.filesConnected = true; try { cur.filesProvider.connect(); } catch {} };
+  provider.on('sync', connectFiles);        // main doc caught up → now bring the files channel online
+  setTimeout(connectFiles, 1200);           // fallback, in case we were already synced/offline
 
   bindText(ytitle, $('title'), 'Title');
   bindText(ybody, $('body'), 'Body');
@@ -94,7 +125,7 @@ function openSheet(id) {
 
   $('app').dataset.empty = 'false';
   setStatus(provider.wsconnected ? (provider.synced ? 'live' : 'connecting') : 'connecting');
-  renderPresence(); renderList(); updateCounts();
+  renderPresence(); renderList(); updateCounts(); renderAttachments();
   closeNav();
 }
 
@@ -258,6 +289,80 @@ function renderCursors() {
   if (anyActive) idleTimer = setTimeout(renderCursors, 2700); // let flags fade after movement stops
 }
 
+// ---------- ephemeral attachments ----------
+// Share a .txt/.doc/.docx by dropping it into the files doc; everyone on the sheet sees a chip they can
+// download. A 1s tick sweeps anything past its 5-min life, so each file vanishes for all peers and is never
+// written to disk anywhere (no IndexedDB on the files doc; relay is RAM-only; blob URLs are revoked at once).
+function pickFile() { const inp = $('attachInput'); if (!inp) return; inp.value = ''; inp.click(); }
+
+async function onFilePicked(file) {
+  if (!cur || !file) return;
+  const ext = extOf(file.name);
+  if (!OK_EXT[ext]) { flash('Only .txt, .doc or .docx files can be attached'); return; }
+  if (file.size > MAX_FILE_BYTES) { flash('That file is too big (max ' + fmtSize(MAX_FILE_BYTES) + ')'); return; }
+  let total = 0; cur.yfiles.forEach((v) => { total += (v && v.size) || 0; });
+  if (total + file.size > MAX_FILES_TOTAL) { flash('Too many attachments open right now — they clear within 5 min'); return; }
+  let bytes;
+  try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { flash('Could not read that file'); return; }
+  if (!cur) return; // sheet changed while reading
+  if (bytes.byteLength > MAX_FILE_BYTES) { flash('That file is too big'); return; }
+  const entry = { name: sanitizeName(file.name), ext, type: OK_EXT[ext], size: bytes.byteLength, by: ME.name, color: ME.color, uploadedAt: Date.now(), bytes };
+  try { cur.yfiles.set(uid(), entry); } catch { flash('Could not share that file'); return; }
+  flash('Shared “' + entry.name + '” — it vanishes for everyone in 5 min');
+}
+
+function downloadAttachment(fid) {
+  if (!cur) return;
+  const e = cur.yfiles.get(fid);
+  if (!e || !e.bytes) return;
+  const type = OK_EXT[e.ext] || 'application/octet-stream'; // trust our allowlist, not the uploader's label
+  const url = URL.createObjectURL(new Blob([e.bytes], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = sanitizeName(e.name);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function removeAttachment(fid) { if (cur) { try { cur.yfiles.delete(fid); } catch {} } }
+
+function sweepAttachments() {
+  if (!cur) return false;
+  const ttl = fileTtl(), now = Date.now(), dead = [];
+  cur.yfiles.forEach((v, k) => { if (!v || typeof v.uploadedAt !== 'number' || now - v.uploadedAt >= ttl) dead.push(k); });
+  if (dead.length) cur.filesDoc.transact(() => dead.forEach((k) => cur.yfiles.delete(k)));
+  return dead.length > 0;
+}
+
+function tickAttachments() {
+  if (!cur) return;
+  if (sweepAttachments()) return; // a removal fires observe() → renderAttachments(), so skip the in-place pass
+  const ttl = fileTtl(), now = Date.now();
+  document.querySelectorAll('#attachTray .cd').forEach((el) => {
+    const t = Number(el.dataset.at); if (Number.isFinite(t)) el.textContent = fmtClock(t + ttl - now);
+  });
+}
+
+function renderAttachments() {
+  const tray = $('attachTray'); if (!tray) return;
+  if (!cur) { tray.innerHTML = ''; tray.dataset.has = 'false'; return; }
+  const ttl = fileTtl(), now = Date.now(), items = [];
+  cur.yfiles.forEach((v, k) => { if (v && typeof v.uploadedAt === 'number') items.push([k, v]); });
+  items.sort((a, b) => a[1].uploadedAt - b[1].uploadedAt);
+  if (!items.length) { tray.innerHTML = ''; tray.dataset.has = 'false'; return; }
+  tray.dataset.has = 'true';
+  tray.innerHTML = items.map(([k, v]) => {
+    const name = escapeHtml(v.name || 'file');
+    const by = escapeHtml(String(v.by || 'Someone').slice(0, 24));
+    const color = escapeHtml(v.color || '#888');
+    return `<div class="chip" data-fid="${escapeHtml(k)}">`
+      + `<span class="fic" style="color:${color}">${FILE_SVG}</span>`
+      + `<span class="finfo"><span class="fname" title="${name}">${name}</span>`
+      + `<span class="fmeta">${fmtSize(v.size || 0)} · from ${by} · <span class="cd" data-at="${v.uploadedAt}">${fmtClock(v.uploadedAt + ttl - now)}</span> left</span></span>`
+      + `<button class="fdl" data-dl="${escapeHtml(k)}" title="Download" aria-label="Download ${name}">${DL_SVG}</button>`
+      + `<button class="frm" data-rm="${escapeHtml(k)}" title="Remove now" aria-label="Remove ${name}">${X_SVG}</button>`
+      + `</div>`;
+  }).join('');
+}
+
 // ---------- sidebar list ----------
 function renderList() {
   const q = $('search').value.trim().toLowerCase();
@@ -360,6 +465,15 @@ function init() {
   $('deleteBtn').addEventListener('click', () => { if (cur) removeSheet(cur.id); });
   $('undoBtn').addEventListener('click', undoRemove);
   $('search').addEventListener('input', renderList);
+
+  // ephemeral attachments: pick a file, and handle download / remove clicks in the tray
+  $('attachBtn').addEventListener('click', pickFile);
+  $('attachInput').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) onFilePicked(f); e.target.value = ''; });
+  $('attachTray').addEventListener('click', (e) => {
+    const dl = e.target.closest('[data-dl]'); if (dl) { downloadAttachment(dl.getAttribute('data-dl')); return; }
+    const rm = e.target.closest('[data-rm]'); if (rm) removeAttachment(rm.getAttribute('data-rm'));
+  });
+  setInterval(tickAttachments, 1000); // countdown + expiry sweep
 
   // live cursors: broadcast my caret, re-render others' on scroll/resize
   const bodyEl = $('body');
